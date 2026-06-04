@@ -143,6 +143,17 @@ function stripReasoningArtifactsPreserveWhitespace(text: string): string {
     .replace(new RegExp(`<\\s*\\/?\\s*(${REASONING_TAG_PATTERN})\\b[^>]*>`, "gi"), "");
 }
 
+function findReasoningEnd(text: string): { end: number } | null {
+  const match = new RegExp(`<\\s*\\/\\s*(${REASONING_TAG_PATTERN})\\s*>`, "i").exec(text);
+  return match ? { end: match.index + match[0].length } : null;
+}
+
+function couldBeReasoningStart(text: string): boolean {
+  if (!text.startsWith("<")) return false;
+  const lowered = text.toLowerCase();
+  return REASONING_TAG_NAMES.some((name) => `<${name}`.startsWith(lowered) || lowered.startsWith(`<${name}`));
+}
+
 export function stripMarkdownCodeFences(text: string): string {
   let t = text.trim();
 
@@ -319,6 +330,10 @@ export async function* generateCompletionStream(
   const decoder = new TextDecoder();
   let buffer = "";
 
+  // <think> 块剥离状态机（用于把思考嵌在 content 里的模型）
+  let thinkStripped = false;
+  let thinkBuffer = "";
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -336,7 +351,24 @@ export async function* generateCompletionStream(
         const json = JSON.parse(trimmed.slice(6));
         const delta = json.choices?.[0]?.delta?.content;
         if (delta) {
-          yield delta;
+          if (thinkStripped) {
+            const cleaned = stripReasoningArtifactsPreserveWhitespace(delta);
+            if (cleaned) yield cleaned;
+          } else {
+            thinkBuffer += delta;
+            const reasoningEnd = findReasoningEnd(thinkBuffer);
+            if (reasoningEnd) {
+              const after = stripReasoningArtifactsPreserveWhitespace(thinkBuffer.slice(reasoningEnd.end).replace(/^\n+/, ""));
+              thinkStripped = true;
+              thinkBuffer = "";
+              if (after) yield after;
+            } else if (!couldBeReasoningStart(thinkBuffer) && thinkBuffer.length >= 1) {
+              thinkStripped = true;
+              const cleaned = stripReasoningArtifactsPreserveWhitespace(thinkBuffer);
+              if (cleaned) yield cleaned;
+              thinkBuffer = "";
+            }
+          }
         }
       } catch {
         // Skip malformed JSON

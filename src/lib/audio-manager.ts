@@ -19,6 +19,7 @@ class AudioManager {
   private currentAudio: HTMLAudioElement | null = null;
   private state: PlayState = "idle";
   private cache = new Map<string, { blob: Blob; durationMs?: number }>();
+  private inFlight = new Map<string, Promise<void>>();
   private enabled = isCustomKeyEnabled() && hasMinimaxKey();
   
   // Callbacks
@@ -73,6 +74,16 @@ class AudioManager {
       }
     });
     await Promise.all(workers);
+  }
+
+  /** Ensure a task's audio is ready (cached). Deduplicates concurrent requests. */
+  async ensureReady(task: AudioTask): Promise<void> {
+    if (this.cache.has(task.id)) return;
+    const existing = this.inFlight.get(task.id);
+    if (existing) return existing;
+    const p = this.prefetchTask(task).finally(() => this.inFlight.delete(task.id));
+    this.inFlight.set(task.id, p);
+    return p;
   }
 
   private async prefetchTask(task: AudioTask) {
