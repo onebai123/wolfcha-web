@@ -1339,6 +1339,7 @@ export function useGameLogic() {
 
   /** 重新开始 */
   const restartGame = useCallback(() => {
+    flowController.current.interrupt();
     setGameState(createInitialGameState());
     resetDialogueState();
     setInputText("");
