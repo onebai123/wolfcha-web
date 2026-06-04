@@ -120,6 +120,32 @@ const ROLE_CONFIG: Record<Role, {
     bg: "var(--color-villager-bg)",
     Icon: VillagerIcon,
   },
+  WhiteWolfKing: {
+    title: "白狼王",
+    desc: "你是狼人阵营的首领，拥有自爆技能",
+    points: [
+      "夜晚与狼人一起行动，选择击杀目标",
+      "白天可以选择自爆，带走一名玩家",
+    ],
+    action: "自爆时点击玩家头像选择带走目标",
+    tips: ["自爆时机很关键", "可以在关键投票前自爆扭转局面"],
+    accent: "var(--color-wolf)",
+    bg: "var(--color-wolf-bg)",
+    Icon: WerewolfIcon,
+  },
+  Idiot: {
+    title: "白痴",
+    desc: "被投票出局时可以翻牌免死，但失去投票权",
+    points: [
+      "夜晚不需要行动，等待天亮",
+      "被投票放逐时自动翻牌，免于死亡但失去投票权",
+    ],
+    action: "正常发言和投票",
+    tips: ["翻牌后虽然不能投票，但发言仍有价值", "善用免死金牌"],
+    accent: "var(--color-villager)",
+    bg: "var(--color-villager-bg)",
+    Icon: VillagerIcon,
+  },
 };
 
 export function TutorialOverlay({

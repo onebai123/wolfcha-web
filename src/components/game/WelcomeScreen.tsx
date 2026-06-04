@@ -166,7 +166,7 @@ export function WelcomeScreen({
   const showDevTools =
     process.env.NODE_ENV !== "production" && (process.env.NEXT_PUBLIC_SHOW_DEVTOOLS ?? "true") === "true";
 
-  const roleOptions: Role[] = ["Villager", "Werewolf", "Seer", "Witch", "Hunter", "Guard"];
+  const roleOptions: Role[] = ["Villager", "Werewolf", "Seer", "Witch", "Hunter", "Guard", "WhiteWolfKing", "Idiot"];
   const roleLabels: Record<Role, string> = {
     Villager: "村民",
     Werewolf: "狼人",
@@ -174,6 +174,8 @@ export function WelcomeScreen({
     Witch: "女巫",
     Hunter: "猎人",
     Guard: "守卫",
+    WhiteWolfKing: "白狼王",
+    Idiot: "白痴",
   };
 
   const [fixedRoles, setFixedRoles] = useState<(Role | "")[]>(() => buildDefaultRoles(10));
@@ -194,6 +196,8 @@ export function WelcomeScreen({
       Witch: 0,
       Hunter: 0,
       Guard: 0,
+      WhiteWolfKing: 0,
+      Idiot: 0,
     };
     for (const r of fixedRoles) {
       counts[r as Role] += 1;

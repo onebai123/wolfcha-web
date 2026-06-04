@@ -86,6 +86,7 @@ const PHASE_NAMES: Record<Phase, string> = {
   DAY_RESOLVE: "投票结算",
   BADGE_TRANSFER: "警长移交警徽",
   HUNTER_SHOOT: "猎人开枪",
+  WHITE_WOLF_KING_BOOM: "白狼王自爆",
   GAME_END: "游戏结束",
 };
 
@@ -97,6 +98,8 @@ const ROLE_NAMES: Record<Role, string> = {
   Witch: "女巫",
   Hunter: "猎人",
   Guard: "守卫",
+  WhiteWolfKing: "白狼王",
+  Idiot: "白痴",
 };
 
 const formatPlayerLabel = (p: Player) => `${p.seat + 1}号 ${p.displayName}${p.alive ? "" : "（死）"}`;

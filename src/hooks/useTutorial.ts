@@ -19,6 +19,8 @@ const createDefaultRolesState = (): Record<Role, boolean> => ({
   Hunter: false,
   Guard: false,
   Villager: false,
+  WhiteWolfKing: false,
+  Idiot: false,
 });
 
 const defaultState: TutorialState = {
