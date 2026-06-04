@@ -121,6 +121,28 @@ async function fetchWithRetry(
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
+const REASONING_TAG_NAMES = ["think", "thinking", "analysis", "reasoning", "thought"];
+const REASONING_TAG_PATTERN = REASONING_TAG_NAMES.join("|");
+
+/** Remove model reasoning artifacts that may be embedded in assistant content. */
+export function stripReasoningArtifacts(text: string): string {
+  return stripReasoningArtifactsPreserveWhitespace(text).trim();
+}
+
+function stripReasoningArtifactsPreserveWhitespace(text: string): string {
+  if (!text) return text;
+
+  return text
+    .replace(
+      new RegExp(
+        `<\\s*(${REASONING_TAG_PATTERN})\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*\\1\\s*>\\s*`,
+        "gi"
+      ),
+      ""
+    )
+    .replace(new RegExp(`<\\s*\\/?\\s*(${REASONING_TAG_PATTERN})\\b[^>]*>`, "gi"), "");
+}
+
 export function stripMarkdownCodeFences(text: string): string {
   let t = text.trim();
 

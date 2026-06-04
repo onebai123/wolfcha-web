@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
-import { generateCompletion, generateCompletionBatch, generateCompletionStream, mergeOptionsFromModelRef, stripMarkdownCodeFences, type LLMMessage } from "./llm";
+import { generateCompletion, generateCompletionBatch, generateCompletionStream, mergeOptionsFromModelRef, stripMarkdownCodeFences, stripReasoningArtifacts, type GenerateOptions, type LLMMessage } from "./llm";
 import type { ChatCompletionResponse } from "./llm";
+import { parseLLMJson } from "./llm-json";
 import { StreamingSpeechParser } from "./streaming-speech-parser";
 import {
   type GameState,
@@ -24,6 +25,60 @@ import { PhaseManager } from "@/game/core/PhaseManager";
 import type { PromptResult } from "@/game/core/types";
 import { buildCachedSystemMessageFromParts } from "./prompt-utils";
 import { getI18n } from "@/i18n/translator";
+
+type ParseAttempt<T> = { ok: true; value: T } | { ok: false };
+
+type ParsedCompletion<T> = {
+  result: { content: string; raw: ChatCompletionResponse };
+  cleaned: string;
+  parsed: T | null;
+  attempts: number;
+};
+
+function parseOk<T>(value: T): ParseAttempt<T> {
+  return { ok: true, value };
+}
+
+function parseFail(): ParseAttempt<never> {
+  return { ok: false };
+}
+
+async function generateCompletionWithParseRetry<T>(
+  options: GenerateOptions,
+  parse: (cleaned: string) => ParseAttempt<T>,
+  retryInstruction: string
+): Promise<ParsedCompletion<T>> {
+  let messages = options.messages;
+  let last: ParsedCompletion<T> | null = null;
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const result = await generateCompletion({ ...options, messages });
+    const cleaned = stripMarkdownCodeFences(result.content).trim();
+    const parsed = parse(cleaned);
+
+    last = {
+      result,
+      cleaned,
+      parsed: parsed.ok ? parsed.value : null,
+      attempts: attempt,
+    };
+
+    if (parsed.ok) return last;
+
+    messages = [
+      ...options.messages,
+      { role: "assistant", content: result.content.slice(0, 4000) },
+      { role: "user", content: retryInstruction },
+    ];
+  }
+
+  if (!last) throw new Error("No LLM completion attempts were made");
+  return last;
+}
+
+function jsonRetryInstruction(formatHint: string): string {
+  return `上一轮输出无法按预期 JSON 结构解析。The previous output did not match the expected JSON schema. 请严格只返回 JSON / Return JSON only, no markdown, no explanation, no extra text. 预期结构 / Expected shape: ${formatHint}`;
+}
 
 function shuffleArray<T>(array: T[]): T[] {
   const shuffled = [...array];
@@ -668,19 +723,16 @@ export async function generateDailySummary(
     },
   });
 
-  // Parse the new { "summary": "..." } format
+  // Parse the new { "summary": "..." } or { "bullets": [...] } format
   let summaryText = "";
   
-  try {
-    const objectMatch = cleanedDaily.match(/\{[\s\S]*\}/);
-    if (objectMatch) {
-      const obj = JSON.parse(objectMatch[0]) as { summary?: string };
-      if (typeof obj.summary === "string" && obj.summary.trim()) {
-        summaryText = obj.summary.trim();
-      }
+  const obj = parseLLMJson<{ bullets?: unknown; summary?: unknown }>(cleanedDaily);
+  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+    if (Array.isArray(obj.bullets) && obj.bullets.length > 0) {
+      summaryText = obj.bullets.map(b => String(b)).join("\n");
+    } else if (typeof obj.summary === "string" && obj.summary.trim()) {
+      summaryText = obj.summary.trim();
     }
-  } catch {
-    // ignore parse errors
   }
 
   // If we got a summary, return it as a single bullet (preserving full text) and structured vote_data
@@ -815,7 +867,7 @@ export async function generateAISpeechSegments(
     const objectMatch = text.match(/\{[\s\S]*\}/);
     if (!objectMatch) return [];
     try {
-      const parsed = JSON.parse(objectMatch[0]) as unknown;
+      const parsed = parseLLMJson<unknown>(objectMatch[0]);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
 
       const out: string[] = [];
@@ -876,7 +928,7 @@ export async function generateAISpeechSegments(
     try {
       const jsonMatch = sanitizedSpeech.match(/\[[\s\S]*\]/);
       if (jsonMatch) {
-        const segments = JSON.parse(jsonMatch[0]) as unknown[];
+        const segments = parseLLMJson<unknown[]>(jsonMatch[0]);
         if (Array.isArray(segments) && segments.length > 0) {
           const normalized: string[] = [];
           for (const item of segments) {
@@ -1023,7 +1075,7 @@ export async function generateAISpeechSegmentsStream(
       const jsonMatch = sanitizedSpeech.match(/\[[\s\S]*\]/);
       if (jsonMatch) {
         try {
-          const parsed = JSON.parse(jsonMatch[0]) as unknown[];
+          const parsed = parseLLMJson<unknown[]>(jsonMatch[0]);
           if (Array.isArray(parsed) && parsed.length > 0) {
             const normalized: string[] = [];
             for (const item of parsed) {
@@ -1186,16 +1238,14 @@ export async function generateAIVote(
     
     let parsedResult: { seat: number; reason: string } | null = null;
     
-    try {
-      const parsed = JSON.parse(cleaned) as { seat?: number; reason?: string };
+    const parsed = parseLLMJson<{ seat?: number; reason?: string }>(cleaned);
+    if (parsed) {
       const seat = typeof parsed.seat === "number" ? parsed.seat - 1 : NaN;
       const validSeats = alivePlayers.map((p) => p.seat);
       if (Number.isFinite(seat) && validSeats.includes(seat)) {
         const reason = typeof parsed.reason === "string" ? parsed.reason.trim() : "";
         parsedResult = { seat, reason: reason || t("gameMaster.voteFallback.missingReason") };
       }
-    } catch {
-      // Fallback to regex parsing below
     }
 
     if (!parsedResult) {
@@ -1401,9 +1451,8 @@ export async function generateAIBadgeSignupBatch(
     });
 
     // 解析 JSON 响应
-    try {
-      const parsed = JSON.parse(cleaned) as Record<string, unknown>;
-      
+    const parsed = parseLLMJson<Record<string, unknown>>(cleaned);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       // 支持多种响应格式
       // 格式1: { "decisions": { "1": true, "2": false, ... } }
       // 格式2: { "1": true, "2": false, ... }
@@ -1413,13 +1462,11 @@ export async function generateAIBadgeSignupBatch(
       if (parsed.decisions && typeof parsed.decisions === "object") {
         decisions = parsed.decisions as Record<string, boolean>;
       } else if (parsed.signup && Array.isArray(parsed.signup)) {
-        // 如果返回的是上警座位列表
-        const signupSeats = new Set(parsed.signup.map(Number));
+        const signupSeats = new Set((parsed.signup as number[]).map(Number));
         for (const info of playersInfo) {
           decisions[String(info.seat)] = signupSeats.has(info.seat);
         }
       } else {
-        // 直接作为 seat -> decision 的映射
         for (const [key, value] of Object.entries(parsed)) {
           if (typeof value === "boolean" || value === 0 || value === 1) {
             decisions[key] = Boolean(value);
@@ -1427,13 +1474,11 @@ export async function generateAIBadgeSignupBatch(
         }
       }
 
-      // 将座位号映射回 playerId
       for (const info of playersInfo) {
         const decision = decisions[String(info.seat)];
         parsedByPlayer[info.playerId] = decision === true;
       }
-    } catch {
-      // 解析失败，默认所有人不上警
+    } else {
       for (const player of players) {
         parsedByPlayer[player.playerId] = false;
       }
