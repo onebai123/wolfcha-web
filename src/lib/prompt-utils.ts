@@ -67,6 +67,111 @@ export const getRoleKnowHow = (role: string): string => {
 };
 
 /**
+ * Build a light public-info angle based on current game state.
+ */
+export const buildFocusAngle = (state: GameState, player: Player): string => {
+  return buildPerspectiveHint(state, player);
+};
+
+/**
+ * Generate a unique "perspective hint" for a player based on public game information.
+ * Each player gets a different analytical angle to think from, producing natural diversity
+ * in AI speeches without prescriptive output formatting.
+ */
+function buildPerspectiveHint(state: GameState, player: Player): string {
+  // Only generate perspective hints during day speech phases (not night actions)
+  const isDaySpeech = state.phase.startsWith("DAY_");
+  if (!isDaySpeech) return "";
+
+  const hints: string[] = [];
+
+  // --- 1. Mentioned by others: if other players named you, react to it ---
+  const dayStartIndex = getDayStartIndex(state);
+  const mentionedBy: number[] = [];
+  const seatStr = `${player.seat + 1}号`;
+  for (let i = dayStartIndex; i < state.messages.length; i++) {
+    const m = state.messages[i];
+    if (m.isSystem || m.playerId === player.playerId) continue;
+    if (m.content.includes(seatStr)) {
+      const speaker = state.players.find(p => p.playerId === m.playerId);
+      if (speaker && speaker.alive) mentionedBy.push(speaker.seat);
+    }
+  }
+  if (mentionedBy.length > 0) {
+    const who = [...new Set(mentionedBy)].map(s => `${s + 1}号`).join("、");
+    hints.push(`你被${who}点名提到了，可以考虑是否回应`);
+  }
+
+  // --- 2. Adjacent to a dead player: you have a spatial observation ---
+  const deadToday = state.players.filter(p => !p.alive);
+  const totalSeats = state.players.length;
+  const isAdjacentToDead = deadToday.some(d => {
+    const diff = Math.abs(d.seat - player.seat);
+    return diff === 1 || diff === totalSeats - 1;
+  });
+  if (isAdjacentToDead && deadToday.length > 0) {
+    hints.push("你和出局的玩家座位相邻，可以从这个角度聊一句");
+  }
+
+  // --- 3. Sheriff-related: different angles depending on badge status ---
+  const sheriffSeat = state.badge.holderSeat;
+  if (sheriffSeat !== null && sheriffSeat === player.seat) {
+    hints.push("你是警长，你的发言会影响别人，可以自然给出你的方向");
+  } else if (sheriffSeat !== null) {
+    if (player.seat % 2 === 0) {
+      hints.push("可以回应一下警长的方向，说明你是否认同");
+    } else {
+      hints.push("如果你不认同警长，可以自然提出疑问");
+    }
+  }
+
+  // --- 4. Voting pattern awareness (day 2+): who voted together yesterday? ---
+  if (state.day >= 2 && state.voteHistory) {
+    const yesterdayVotes = state.voteHistory[state.day - 1];
+    if (yesterdayVotes) {
+      const myVote = yesterdayVotes[player.playerId];
+      if (myVote !== undefined) {
+        const sameVoters = Object.entries(yesterdayVotes)
+          .filter(([id, target]) => target === myVote && id !== player.playerId)
+          .map(([id]) => state.players.find(p => p.playerId === id))
+          .filter((p): p is Player => !!p && p.alive);
+        if (sameVoters.length > 0) {
+          const names = sameVoters.slice(0, 2).map(p => `${p.seat + 1}号`).join("、");
+          hints.push(`昨天${names}和你投了同一个目标，可以想想这件事要不要提`);
+        }
+      }
+    }
+  }
+
+  // --- 5. First speaker vs late speaker: different information burden ---
+  const todaySpeakers = new Set<string>();
+  for (let i = dayStartIndex; i < state.messages.length; i++) {
+    const m = state.messages[i];
+    if (!m.isSystem && m.playerId && m.playerId !== player.playerId) {
+      todaySpeakers.add(m.playerId);
+    }
+  }
+  const aliveCount = state.players.filter(p => p.alive).length;
+  const spokenRatio = todaySpeakers.size / Math.max(1, aliveCount - 1);
+
+  if (spokenRatio === 0) {
+    hints.push("你是第一个发言，没有人可以参考，可以先抛出一个起手判断");
+  } else if (spokenRatio >= 0.7) {
+    hints.push("你已经听了大部分人的发言，可以挑你最在意的一点回应");
+  }
+
+  if (hints.length === 0) return "";
+
+  // Pick at most 2 hints to keep it focused (use seat + day as deterministic selector)
+  const selected = hints.length <= 2 ? hints : [
+    hints[(player.seat + state.day) % hints.length],
+    hints[(player.seat + state.day + 1) % hints.length],
+  ].filter((v, i, a) => a.indexOf(v) === i);
+
+  return `<focus_angle>\n【你的视角】\n${selected.map(h => `- ${h}`).join("\n")}\n</focus_angle>`;
+}
+
+/**
  * Build situational strategy based on current game state.
  * Provides context-aware tactical suggestions without being overly restrictive.
  */
@@ -499,8 +604,18 @@ ${checks.join("\n")}
     const healStatus = state.roleAbilities.witchHealUsed ? "已用" : "可用";
     const poisonStatus = state.roleAbilities.witchPoisonUsed ? "已用" : "可用";
     const witchActions: string[] = [];
+    const wolfTargetInfo: string[] = [];
+
     if (state.nightHistory) {
       Object.entries(state.nightHistory).forEach(([day, history]) => {
+        // 收集狼人刀口信息
+        if (history.wolfTarget !== undefined) {
+          const targetPlayer = state.players.find(p => p.seat === history.wolfTarget);
+          if (targetPlayer) {
+            wolfTargetInfo.push(`  第${day}夜：狼目标为 ${history.wolfTarget + 1}号${targetPlayer.displayName}`);
+          }
+        }
+
         if (history.witchSave && history.wolfTarget !== undefined) {
           const savedPlayer = state.players.find(p => p.seat === history.wolfTarget);
           if (savedPlayer) {
@@ -517,6 +632,9 @@ ${checks.join("\n")}
     }
     let witchInfo = `<your_potions>
 【你的药水状态】解药: ${healStatus} | 毒药: ${poisonStatus}`;
+    if (wolfTargetInfo.length > 0) {
+      witchInfo += `\n【狼人刀口记录】\n${wolfTargetInfo.join("\n")}`;
+    }
     if (witchActions.length > 0) {
       witchInfo += `\n【用药记录】\n${witchActions.join("\n")}`;
     }
@@ -578,7 +696,7 @@ export const buildGameContext = (
   const deadPlayers = state.players.filter((p) => !p.alive);
   const totalSeats = state.players.length;
   const publicGenericDeathCause = t("promptUtils.gameContext.deathCauseDeath");
-  const publicExecutionCause = publicGenericDeathCause;
+  const publicExecutionCause = t("promptUtils.gameContext.deathCauseVote");
 
   // === 第一优先级：角色私有信息（放在最前面） ===
   const privateInfo = buildRolePrivateInfo(state, player);

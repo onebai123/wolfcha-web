@@ -13,6 +13,7 @@ import {
   buildSystemTextFromParts,
   getDayStartIndex,
   buildSituationalStrategy,
+  buildFocusAngle,
 } from "@/lib/prompt-utils";
 import type { FlowToken } from "@/lib/game-flow-controller";
 import {
@@ -201,11 +202,13 @@ export class DaySpeechPhase extends GamePhase {
     const guidelinesSection = isGenshinMode
       ? t("prompts.daySpeech.guidelines.genshin")
       : t("prompts.daySpeech.guidelines.default", { playerName: player.displayName, roleHintLine });
+    const focusAngle = buildFocusAngle(state, player);
     const systemParts: SystemPromptPart[] = [
       { text: baseCacheable, cacheable: true, ttl: "1h" },
       { text: taskSection },
       { text: roleKnowHow },
       ...(situationalStrategy ? [{ text: situationalStrategy }] : []),
+      ...(focusAngle ? [{ text: focusAngle }] : []),
       { text: guidelinesSection, cacheable: true, ttl: "1h" },
     ];
     const system = buildSystemTextFromParts(systemParts);
