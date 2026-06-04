@@ -13,6 +13,8 @@ export const getRoleText = (role: string) => {
   switch (role) {
     case "Werewolf":
       return t("promptUtils.roleText.werewolf");
+    case "WhiteWolfKing":
+      return t("promptUtils.roleText.whiteWolfKing" as Parameters<typeof t>[0]);
     case "Seer":
       return t("promptUtils.roleText.seer");
     case "Witch":
@@ -21,6 +23,8 @@ export const getRoleText = (role: string) => {
       return t("promptUtils.roleText.hunter");
     case "Guard":
       return t("promptUtils.roleText.guard");
+    case "Idiot":
+      return t("promptUtils.roleText.idiot" as Parameters<typeof t>[0]);
     default:
       return t("promptUtils.roleText.villager");
   }
@@ -30,6 +34,7 @@ export const getWinCondition = (role: string) => {
   const { t } = getI18n();
   switch (role) {
     case "Werewolf":
+    case "WhiteWolfKing":
       return t("promptUtils.winCondition.werewolf");
     case "Seer":
       return t("promptUtils.winCondition.seer");
@@ -39,6 +44,8 @@ export const getWinCondition = (role: string) => {
       return t("promptUtils.winCondition.hunter");
     case "Guard":
       return t("promptUtils.winCondition.guard");
+    case "Idiot":
+      return t("promptUtils.winCondition.villager");
     default:
       return t("promptUtils.winCondition.villager");
   }

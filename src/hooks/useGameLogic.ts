@@ -20,7 +20,7 @@ import { useLocalStorageState } from "ahooks";
 import { toast } from "sonner";
 import { getI18n } from "@/i18n/translator";
 
-import { PLAYER_MODELS, type GameState, type Player, type Phase, type Role, type DevPreset, type ModelRef, type StartGameOptions } from "@/types/game";
+import { PLAYER_MODELS, isWolfRole, type GameState, type Player, type Phase, type Role, type DevPreset, type ModelRef, type StartGameOptions } from "@/types/game";
 import { gameStateAtom, isValidTransition } from "@/store/game-machine";
 import { getGeneratorModel } from "@/lib/api-keys";
 import {
@@ -1516,9 +1516,9 @@ export function useGameLogic() {
       await runNightPhaseAction(currentState, token, "CONTINUE_NIGHT_AFTER_GUARD");
     }
     // 狼人击杀
-    else if (gameState.phase === "NIGHT_WOLF_ACTION" && humanPlayer.role === "Werewolf") {
+    else if (gameState.phase === "NIGHT_WOLF_ACTION" && isWolfRole(humanPlayer.role)) {
       const targetPlayer = currentState.players.find((p) => p.seat === targetSeat);
-      const wolves = currentState.players.filter((p) => p.role === "Werewolf" && p.alive);
+      const wolves = currentState.players.filter((p) => isWolfRole(p.role) && p.alive);
       
       // 简化逻辑：人类狼人决定目标，其他AI狼人自动达成共识
       const wolfVotes: Record<string, number> = {};
@@ -1572,7 +1572,7 @@ export function useGameLogic() {
         return;
       }
       const targetPlayer = currentState.players.find((p) => p.seat === targetSeat);
-      const isWolf = targetPlayer?.role === "Werewolf";
+      const isWolf = isWolfRole(targetPlayer?.role);
       const seerHistory = currentState.nightActions.seerHistory || [];
 
       currentState = {

@@ -5,7 +5,7 @@
 
 import { atom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
-import type { GameState, Phase, Player, Role } from "@/types/game";
+import { isWolfRole, type GameState, type Phase, type Player, type Role } from "@/types/game";
 import { createInitialGameState } from "@/lib/game-master";
 import { getI18n } from "@/i18n/translator";
 
@@ -120,11 +120,11 @@ export const PHASE_CONFIGS: Record<Phase, PhaseConfig> = {
     description: "phase.nightWolf.description",
     humanDescription: (hp) => {
       const { t } = getI18n();
-      return hp?.role === "Werewolf" ? t("phase.nightWolf.human") : t("phase.nightWolf.description");
+      return isWolfRole(hp?.role) ? t("phase.nightWolf.human") : t("phase.nightWolf.description");
     },
-    requiresHumanInput: (hp) => hp?.alive && hp?.role === "Werewolf" || false,
+    requiresHumanInput: (hp) => hp?.alive && isWolfRole(hp?.role) || false,
     canSelectPlayer: (hp, target) => {
-      if (!hp || hp.role !== "Werewolf" || !target.alive) return false;
+      if (!hp || !isWolfRole(hp.role) || !target.alive) return false;
       // 狼人可以刀任何存活玩家（包括队友和自己）
       return true;
     },
@@ -333,6 +333,14 @@ export const PHASE_CONFIGS: Record<Phase, PhaseConfig> = {
     },
     actionType: "vote",
   },
+  WHITE_WOLF_KING_BOOM: {
+    phase: "WHITE_WOLF_KING_BOOM",
+    description: "白狼王自爆",
+    humanDescription: () => "白狼王自爆",
+    requiresHumanInput: () => false,
+    canSelectPlayer: () => false,
+    actionType: "none",
+  },
   HUNTER_SHOOT: {
     phase: "HUNTER_SHOOT",
     description: "phase.hunterShoot.description",
@@ -494,6 +502,7 @@ export const VALID_TRANSITIONS: Record<Phase, Phase[]> = {
   // 特殊阶段
   BADGE_TRANSFER: ["DAY_LAST_WORDS", "HUNTER_SHOOT", "NIGHT_START", "DAY_SPEECH", "GAME_END"],
   HUNTER_SHOOT: ["DAY_START", "NIGHT_START", "BADGE_TRANSFER", "GAME_END"],
+  WHITE_WOLF_KING_BOOM: ["BADGE_TRANSFER", "DAY_LAST_WORDS", "NIGHT_START", "GAME_END"],
   GAME_END: ["LOBBY"], // 允许重新开始
 };
 
@@ -547,6 +556,7 @@ export const roleNeedsActionAtom = atom((get) => {
       case "Guard":
         return true; // 守卫每晚都可以行动
       case "Werewolf":
+      case "WhiteWolfKing":
         return true; // 狼人每晚都要行动
       case "Witch":
         return !gameState.roleAbilities.witchHealUsed || !gameState.roleAbilities.witchPoisonUsed;
@@ -591,7 +601,9 @@ export function getNextNightPhase(currentPhase: Phase, gameState: GameState): Ph
   
   const requiredRole = roleForPhase[nextPhase];
   if (requiredRole) {
-    const hasAliveRole = gameState.players.some(p => p.role === requiredRole && p.alive);
+    const hasAliveRole = requiredRole === "Werewolf"
+      ? gameState.players.some(p => isWolfRole(p.role) && p.alive)
+      : gameState.players.some(p => p.role === requiredRole && p.alive);
     if (!hasAliveRole) {
       // 递归跳到下一个阶段
       return getNextNightPhase(nextPhase, gameState);

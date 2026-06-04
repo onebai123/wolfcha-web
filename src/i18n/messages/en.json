@@ -1444,7 +1444,9 @@
       "witch": "Witch (good team, one antidote and one poison)",
       "hunter": "Hunter (good team, may shoot on death)",
       "guard": "Guard (good team, protects one player each night)",
-      "villager": "Villager (good team)"
+      "villager": "Villager (good team)",
+      "whiteWolfKing": "White Wolf King (evil team, can self-destruct during the day to take one player down)",
+      "idiot": "Idiot (good team, survives vote elimination by revealing role but loses voting rights)"
     },
     "winCondition": {
       "werewolf": "【Win condition】Werewolves win when their count >= good players\n【Core goals】\n- Coordinate nightly kills; prioritize key roles (Seer > Witch > Hunter > Guard)\n- Disguise as good during the day and steer eliminations\n- Protect wolf teammates from focus",

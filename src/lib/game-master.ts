@@ -221,6 +221,8 @@ export function createInitialGameState(): GameState {
       witchHealUsed: false,
       witchPoisonUsed: false,
       hunterCanShoot: true,
+      idiotRevealed: false,
+      whiteWolfKingBoomUsed: false,
     },
     winner: null,
   };
@@ -245,26 +247,26 @@ export function getRoleConfiguration(playerCount: number): Role[] {
     11: [
       "Werewolf",
       "Werewolf",
-      "Werewolf",
+      "WhiteWolfKing",
       "Werewolf",
       "Seer",
       "Witch",
       "Hunter",
       "Guard",
-      "Villager",
+      "Idiot",
       "Villager",
       "Villager",
     ],
     12: [
       "Werewolf",
       "Werewolf",
-      "Werewolf",
+      "WhiteWolfKing",
       "Werewolf",
       "Seer",
       "Witch",
       "Hunter",
       "Guard",
-      "Villager",
+      "Idiot",
       "Villager",
       "Villager",
       "Villager",
@@ -319,7 +321,7 @@ export function setupPlayers(
 
   for (let seat = 0; seat < totalPlayers; seat++) {
     const role = assignedRoles[seat];
-    const alignment: Alignment = role === "Werewolf" ? "wolf" : "village";
+    const alignment: Alignment = (role === "Werewolf" || role === "WhiteWolfKing") ? "wolf" : "village";
     const playerId = getPlayerIdForSeat(seat);
 
     if (seat === humanSeat) {
