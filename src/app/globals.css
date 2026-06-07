@@ -1,6 +1,9 @@
 @import "tailwindcss";
 
 :root {
+  --font-title: 'Cinzel', ui-serif, Georgia, serif;
+  --font-chinese: 'Noto Serif SC', ui-serif, Georgia, serif;
+
   /* ========== 核心色板 (参考 style-unification-preview.html) ========== */
   --color-blood: #8a1c1c;
   --color-blood-light: #b93636;

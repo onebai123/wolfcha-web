@@ -1,19 +1,6 @@
 import type { Metadata } from "next";
-import { Cinzel, Noto_Serif_SC } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "sonner";
-
-const cinzel = Cinzel({
-  weight: ["700"],
-  subsets: ["latin"],
-  variable: "--font-title",
-});
-
-const notoSerifSC = Noto_Serif_SC({
-  weight: ["400", "700"],
-  subsets: ["latin"],
-  variable: "--font-chinese",
-});
 
 export const metadata: Metadata = {
   title: "Wolfcha - 猹杀",
@@ -31,11 +18,10 @@ export default function RootLayout({
   return (
     <html lang="zh-CN">
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet" />
+        <link rel="preconnect" href="https://fonts.loli.net" crossOrigin="anonymous" />
+        <link href="https://fonts.loli.net/css2?family=Cinzel:wght@700&family=Noto+Serif+SC:wght@400;700&family=IM+Fell+English:ital@0;1&display=swap" rel="stylesheet" />
       </head>
-      <body className={`${cinzel.variable} ${notoSerifSC.variable} antialiased`}>
+      <body className="antialiased">
         <Toaster position="top-center" closeButton />
         {children}
       </body>
