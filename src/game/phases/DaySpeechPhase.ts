@@ -43,6 +43,7 @@ type DaySpeechRuntime = {
   onStartVote: (state: GameState, token: FlowToken) => Promise<void>;
   onBadgeSpeechEnd: (state: GameState) => Promise<void>;
   onPkSpeechEnd: (state: GameState) => Promise<void>;
+  onWhiteWolfKingBoomCheck: (state: GameState, wwk: Player) => Promise<boolean>;
 };
 
 export class DaySpeechPhase extends GamePhase {
@@ -496,6 +497,21 @@ export class DaySpeechPhase extends GamePhase {
     this.isMovingToNextSpeaker = true;
 
     try {
+      // AI白狼王自爆决策：发言结束后检查是否自爆
+      if (state.phase === "DAY_SPEECH" || state.phase === "DAY_PK_SPEECH") {
+        const currentSpeaker = state.players.find((p) => p.seat === state.currentSpeakerSeat);
+        if (
+          currentSpeaker &&
+          !currentSpeaker.isHuman &&
+          currentSpeaker.role === "WhiteWolfKing" &&
+          currentSpeaker.alive &&
+          !state.roleAbilities.whiteWolfKingBoomUsed
+        ) {
+          const boomed = await runtime.onWhiteWolfKingBoomCheck(state, currentSpeaker);
+          if (boomed) return;
+        }
+      }
+
       const getNextPkSeat = (): number | null => {
         const pkTargets = state.pkTargets || [];
         if (pkTargets.length === 0) return null;

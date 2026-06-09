@@ -21,7 +21,7 @@ import { toast } from "sonner";
 import { getI18n } from "@/i18n/translator";
 
 import { PLAYER_MODELS, isWolfRole, type GameState, type Player, type Phase, type Role, type DevPreset, type ModelRef, type StartGameOptions } from "@/types/game";
-import { gameStateAtom, isValidTransition } from "@/store/game-machine";
+import { gameStateAtom, isValidTransition, isGameInProgress, clearPersistedGameState } from "@/store/game-machine";
 import { getGeneratorModel } from "@/lib/api-keys";
 import {
   createInitialGameState,
@@ -33,9 +33,10 @@ import {
   killPlayer,
   generateDailySummary,
   getNextAliveSeat,
+  generateWhiteWolfKingBoomDecision,
 } from "@/lib/game-master";
 import { buildGenshinModelRefs, generateCharacters, generateGenshinModeCharacters, sampleModelRefs, type GeneratedCharacter } from "@/lib/character-generator";
-import { getSystemMessages } from "@/lib/game-texts";
+import { getSystemMessages, getUiText } from "@/lib/game-texts";
 import { getRandomScenario } from "@/lib/scenarios";
 import { DELAY_CONFIG, getRoleName } from "@/lib/game-constants";
 import { generateUUID } from "@/lib/utils";
@@ -119,12 +120,15 @@ export function useGameLogic() {
   const onStartVoteRef = useRef<((state: GameState, token: ReturnType<typeof getToken>) => Promise<void>) | null>(null);
   const onBadgeSpeechEndRef = useRef<((state: GameState) => Promise<void>) | null>(null);
   const onPkSpeechEndRef = useRef<((state: GameState) => Promise<void>) | null>(null);
+  const wwkBoomCheckRef = useRef<((state: GameState, wwk: Player) => Promise<boolean>) | null>(null);
 
   // 游戏启动相关 refs
   const pendingStartStateRef = useRef<GameState | null>(null);
   const hasContinuedAfterRevealRef = useRef(false);
   const isAwaitingRoleRevealRef = useRef(false);
   const showTableTimeoutRef = useRef<number | null>(null);
+  const restoredInProgressOnMountRef = useRef(isGameInProgress(gameState));
+  const hasResumedFromCheckpointRef = useRef(false);
 
   // 回调 refs（用于人类操作后继续流程）
   const afterLastWordsRef = useRef<((state: GameState) => Promise<void>) | null>(null);
@@ -295,6 +299,13 @@ export function useGameLogic() {
         if (fn) {
           await fn(state, winner);
         }
+      },
+      onWhiteWolfKingBoomCheck: async (state: GameState, wwk: Player): Promise<boolean> => {
+        const fn = wwkBoomCheckRef.current;
+        if (fn) {
+          return fn(state, wwk);
+        }
+        return false;
       },
     };
   }, [setDialogue, setGameState, waitForUnpause]);
@@ -764,7 +775,86 @@ export function useGameLogic() {
   }, [isTokenValid, startLastWordsPhase, badgePhase, specialEvents, endGame, proceedToNight]);
   handleVoteCompleteRef.current = handleVoteComplete;
 
-  
+  // AI白狼王自爆决策
+  wwkBoomCheckRef.current = async (state: GameState, wwk: Player): Promise<boolean> => {
+    if (state.roleAbilities.whiteWolfKingBoomUsed) return false;
+    if (!wwk.agentProfile?.modelRef) return false;
+
+    const targetSeat = await generateWhiteWolfKingBoomDecision(state, wwk);
+    if (targetSeat === null) return false; // AI 选择不自爆
+
+    const token = getToken();
+    if (!isTokenValid(token)) return false;
+
+    // 执行自爆逻辑
+    let currentState = transitionPhase(state, "WHITE_WOLF_KING_BOOM");
+    currentState = killPlayer(currentState, wwk.seat);
+    currentState = {
+      ...currentState,
+      roleAbilities: { ...currentState.roleAbilities, whiteWolfKingBoomUsed: true },
+    };
+
+    const target = currentState.players.find((p) => p.seat === targetSeat);
+    if (target && target.alive) {
+      currentState = killPlayer(currentState, targetSeat);
+      const msg = t("system.whiteWolfKingBoom", {
+        seat: wwk.seat + 1,
+        name: wwk.displayName,
+        targetSeat: targetSeat + 1,
+        targetName: target.displayName,
+      });
+      currentState = addSystemMessage(currentState, msg);
+      setDialogue(speakerHost, msg, false);
+
+      const prevDayRecord = (currentState.dayHistory || {})[currentState.day] || {};
+      currentState = {
+        ...currentState,
+        dayHistory: {
+          ...(currentState.dayHistory || {}),
+          [currentState.day]: { ...prevDayRecord, whiteWolfKingBoom: { boomSeat: wwk.seat, targetSeat } },
+        },
+      };
+    } else {
+      const msg = t("system.whiteWolfKingBoomNoTarget", { seat: wwk.seat + 1, name: wwk.displayName });
+      currentState = addSystemMessage(currentState, msg);
+      setDialogue(speakerHost, msg, false);
+    }
+
+    // 白狼王自爆带走的人没有遗言，如果被带走的人或白狼王是警长，警徽直接撕毁
+    const sheriffSeat = currentState.badge.holderSeat;
+    if (sheriffSeat !== null && (!currentState.players.find((p: Player) => p.seat === sheriffSeat)?.alive)) {
+      const sheriffPlayer = currentState.players.find((p: Player) => p.seat === sheriffSeat);
+      const forceTornMsg = t("system.badgeForceTorn", { seat: sheriffSeat + 1, name: sheriffPlayer?.displayName || "" });
+      currentState = addSystemMessage(currentState, forceTornMsg);
+      currentState = {
+        ...currentState,
+        badge: { ...currentState.badge, holderSeat: null },
+      };
+    }
+
+    setGameState(currentState);
+
+    // 白狼王自爆带走猎人时，猎人可以开枪（非毒死，技能可发动）
+    const boomTarget = currentState.players.find((p: Player) => p.seat === targetSeat);
+    if (boomTarget?.role === "Hunter" && currentState.roleAbilities.hunterCanShoot) {
+      await delay(1200);
+      const hunterFn = hunterDeathRef.current;
+      if (hunterFn) await hunterFn(currentState, boomTarget, false);
+      return true;
+    }
+
+    const winner = checkWinCondition(currentState);
+    if (winner) {
+      const endFn = endGameRef.current;
+      if (endFn) await endFn(currentState, winner);
+      return true;
+    }
+
+    await delay(1200);
+    const proceedFn = proceedToNightRef.current;
+    if (proceedFn) await proceedFn(currentState, token);
+    return true;
+  };
 
   // ============================================
   // 投票完成监控（安全保障机制）
@@ -775,15 +865,223 @@ export function useGameLogic() {
     if (isResolvingVotesRef.current) return;
     if (isWaitingForAI) return;
 
-    const aliveIds = gameState.players.filter((p) => p.alive).map((p) => p.playerId);
-    const allVoted = aliveIds.every((id) => typeof gameState.votes[id] === "number");
+    // PK投票时，参与PK的人不需要投票
+    const pkTargets = gameState.pkSource === "vote" && Array.isArray(gameState.pkTargets) ? new Set(gameState.pkTargets) : new Set<number>();
+    const eligibleIds = gameState.players.filter((p) => p.alive && !pkTargets.has(p.seat)).map((p) => p.playerId);
+    const allVoted = eligibleIds.every((id) => typeof gameState.votes[id] === "number");
     
-    if (allVoted && aliveIds.length > 0) {
+    if (allVoted && eligibleIds.length > 0) {
       console.log("[wolfcha] useEffect: All votes detected, triggering resolveVotePhase as safety net");
       const token = getToken();
       void resolveVotesSafely(gameState, token);
     }
   }, [gameState.phase, gameState.votes, gameState.players, getToken, resolveVotesSafely, isWaitingForAI]);
+
+  // ============================================
+  // 从检查点恢复后的细粒度推进
+  // ============================================
+  useEffect(() => {
+    if (!restoredInProgressOnMountRef.current) return;
+    if (hasResumedFromCheckpointRef.current) return;
+
+    const s = gameStateRef.current;
+    if (!isGameInProgress(s) || s.players.length === 0) return;
+
+    hasResumedFromCheckpointRef.current = true;
+    setGameStarted(true);
+    setShowTable(true);
+    const token = getToken();
+
+    console.info(`[wolfcha] Resuming from checkpoint at phase ${s.phase}, day ${s.day}`);
+
+    const uiText = getUiText();
+    const speakerHint = t("speakers.hint");
+
+    const didLastSpeechComeFrom = (state: GameState, playerId: string): boolean => {
+      for (let i = state.messages.length - 1; i >= 0; i--) {
+        const m = state.messages[i];
+        if (m.isSystem) continue;
+        if (m.day !== state.day) continue;
+        if (m.phase !== state.phase) continue;
+        return m.playerId === playerId;
+      }
+      return false;
+    };
+
+    switch (s.phase) {
+      case "NIGHT_START": {
+        if (s.day === 1) {
+          pendingStartStateRef.current = s;
+          hasContinuedAfterRevealRef.current = false;
+          isAwaitingRoleRevealRef.current = true;
+        } else {
+          hasContinuedAfterRevealRef.current = true;
+          isAwaitingRoleRevealRef.current = false;
+          void runNightPhaseAction(s, token, "START_NIGHT");
+        }
+        break;
+      }
+
+      case "NIGHT_GUARD_ACTION": {
+        hasContinuedAfterRevealRef.current = true;
+        isAwaitingRoleRevealRef.current = false;
+        const guard = s.players.find((p: Player) => p.role === "Guard" && p.alive);
+        if (!guard || s.nightActions.guardTarget !== undefined) {
+          void runNightPhaseAction(s, token, "CONTINUE_NIGHT_AFTER_GUARD");
+        } else if (!guard.isHuman) {
+          void runNightPhaseAction(s, token, "START_NIGHT");
+        }
+        break;
+      }
+
+      case "NIGHT_WOLF_ACTION": {
+        hasContinuedAfterRevealRef.current = true;
+        isAwaitingRoleRevealRef.current = false;
+        if (s.nightActions.wolfTarget !== undefined) {
+          void runNightPhaseAction(s, token, "CONTINUE_NIGHT_AFTER_WOLF");
+        } else {
+          const humanWolf = s.players.find((p: Player) => isWolfRole(p.role) && p.alive && p.isHuman);
+          if (!humanWolf) {
+            void runNightPhaseAction(s, token, "CONTINUE_NIGHT_AFTER_GUARD");
+          }
+        }
+        break;
+      }
+
+      case "NIGHT_WITCH_ACTION": {
+        hasContinuedAfterRevealRef.current = true;
+        isAwaitingRoleRevealRef.current = false;
+        const witch = s.players.find((p: Player) => p.role === "Witch" && p.alive);
+        const witchDone =
+          !witch ||
+          (s.roleAbilities.witchHealUsed && s.roleAbilities.witchPoisonUsed) ||
+          s.nightActions.witchSave !== undefined ||
+          s.nightActions.witchPoison !== undefined;
+        if (witchDone) {
+          void runNightPhaseAction(s, token, "CONTINUE_NIGHT_AFTER_WITCH");
+        } else if (!witch?.isHuman) {
+          void runNightPhaseAction(s, token, "CONTINUE_NIGHT_AFTER_WOLF");
+        }
+        break;
+      }
+
+      case "NIGHT_SEER_ACTION": {
+        hasContinuedAfterRevealRef.current = true;
+        isAwaitingRoleRevealRef.current = false;
+        if (s.nightActions.seerTarget !== undefined) {
+          const seerResult = s.nightActions.seerResult;
+          if (seerResult) {
+            const targetPlayer = s.players.find((p: Player) => p.seat === seerResult.targetSeat);
+            setDialogue(
+              t("speakers.seerResult"),
+              t("gameLogicMessages.seerResultText", {
+                seat: seerResult.targetSeat + 1,
+                name: targetPlayer?.displayName || "",
+                result: seerResult.isWolf ? t("gameLogicMessages.werewolfResult") : t("gameLogicMessages.goodResult"),
+              }),
+              false
+            );
+          }
+          nightContinueRef.current = async (state: GameState) => {
+            await resolveNight(state, token, async (resolvedState: GameState) => {
+              await startDayPhaseInternal(resolvedState, token);
+            });
+          };
+        } else {
+          const seer = s.players.find((p: Player) => p.role === "Seer" && p.alive);
+          if (!seer?.isHuman) {
+            void runNightPhaseAction(s, token, "CONTINUE_NIGHT_AFTER_WITCH");
+          }
+        }
+        break;
+      }
+
+      case "DAY_START": {
+        hasContinuedAfterRevealRef.current = true;
+        isAwaitingRoleRevealRef.current = false;
+        void startDayPhaseInternal(s, token);
+        break;
+      }
+
+      case "DAY_BADGE_SIGNUP": {
+        hasContinuedAfterRevealRef.current = true;
+        isAwaitingRoleRevealRef.current = false;
+        void badgePhase.startBadgeSignupPhase(s);
+        break;
+      }
+
+      case "DAY_BADGE_SPEECH":
+      case "DAY_PK_SPEECH":
+      case "DAY_SPEECH": {
+        hasContinuedAfterRevealRef.current = true;
+        isAwaitingRoleRevealRef.current = false;
+
+        if (s.currentSpeakerSeat === null) {
+          void runDaySpeechAction(s, token, "ADVANCE_SPEAKER");
+          break;
+        }
+
+        const currentSpeaker = s.players.find((p: Player) => p.seat === s.currentSpeakerSeat) || null;
+        if (!currentSpeaker || !currentSpeaker.alive) {
+          void runDaySpeechAction(s, token, "ADVANCE_SPEAKER");
+          break;
+        }
+
+        if (currentSpeaker.isHuman) {
+          setDialogue(speakerHint, uiText.yourTurn, false);
+          break;
+        }
+
+        const aiAlreadySpoke = didLastSpeechComeFrom(s, currentSpeaker.playerId);
+        if (aiAlreadySpoke) {
+          setWaitingForNextRound(true);
+          break;
+        }
+
+        void runAISpeech(s, currentSpeaker);
+        break;
+      }
+
+      case "DAY_LAST_WORDS": {
+        hasContinuedAfterRevealRef.current = true;
+        isAwaitingRoleRevealRef.current = false;
+
+        if (s.currentSpeakerSeat === null) {
+          void proceedToNight(s, token);
+          break;
+        }
+
+        const lastWordsSpeaker = s.players.find((p: Player) => p.seat === s.currentSpeakerSeat) || null;
+        if (!lastWordsSpeaker || lastWordsSpeaker.alive) {
+          void proceedToNight(s, token);
+          break;
+        }
+
+        if (lastWordsSpeaker.isHuman) {
+          setDialogue(speakerHint, uiText.yourTurn, false);
+          break;
+        }
+
+        void runAISpeech(s, lastWordsSpeaker);
+        break;
+      }
+
+      case "DAY_VOTE": {
+        hasContinuedAfterRevealRef.current = true;
+        isAwaitingRoleRevealRef.current = false;
+        // Vote safety net useEffect will handle this
+        break;
+      }
+
+      default: {
+        hasContinuedAfterRevealRef.current = true;
+        isAwaitingRoleRevealRef.current = false;
+        console.warn(`[wolfcha] Unhandled checkpoint resume for phase: ${s.phase}`);
+        break;
+      }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ============================================
   // 同步 gameStateRef
@@ -958,6 +1256,7 @@ export function useGameLogic() {
       isGenshinMode = false,
       isSpectatorMode = false,
       customCharacters = [],
+      preferredRole,
     } = options ?? {};
 
     const totalPlayers = playerCount;
@@ -1211,7 +1510,8 @@ export function useGameLogic() {
         fixedRoles,
         seedPlayerIds,
         isGenshinMode ? genshinModelRefs : aiModelRefs,
-        aiSeatOrder
+        aiSeatOrder,
+        preferredRole
       );
 
       let newState: GameState = {
@@ -1340,6 +1640,7 @@ export function useGameLogic() {
   /** 重新开始 */
   const restartGame = useCallback(() => {
     flowController.current.interrupt();
+    clearPersistedGameState();
     setGameState(createInitialGameState());
     resetDialogueState();
     setInputText("");
@@ -1477,11 +1778,12 @@ export function useGameLogic() {
     const latestState = updatedState || gameStateRef.current;
     gameStateRef.current = latestState;
 
-    // 检查是否所有人都投票了
-    const aliveIds = latestState.players.filter((p) => p.alive).map((p) => p.playerId);
-    const allVoted = aliveIds.every((id) => typeof latestState.votes[id] === "number");
+    // 检查是否所有人都投票了（PK目标不参与投票）
+    const pkTargets = latestState.pkSource === "vote" && Array.isArray(latestState.pkTargets) ? new Set(latestState.pkTargets) : new Set<number>();
+    const eligibleIds = latestState.players.filter((p) => p.alive && !pkTargets.has(p.seat)).map((p) => p.playerId);
+    const allVoted = eligibleIds.every((id) => typeof latestState.votes[id] === "number");
     
-    console.log("[wolfcha] handleHumanVote: allVoted =", allVoted, "votes count =", Object.keys(latestState.votes).length, "alive count =", aliveIds.length);
+    console.log("[wolfcha] handleHumanVote: allVoted =", allVoted, "votes count =", Object.keys(latestState.votes).length, "eligible count =", eligibleIds.length);
     
     if (allVoted && !isWaitingForAI) {
       const token = getToken();

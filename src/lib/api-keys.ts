@@ -8,6 +8,7 @@ const CUSTOM_KEY_ENABLED_STORAGE = "wolfcha_custom_key_enabled";
 const SELECTED_MODELS_STORAGE = "wolfcha_selected_models";
 const GENERATOR_MODEL_STORAGE = "wolfcha_generator_model";
 const SUMMARY_MODEL_STORAGE = "wolfcha_summary_model";
+const REVIEW_MODEL_STORAGE = "wolfcha_review_model";
 const VALIDATED_ZENMUX_KEY_STORAGE = "wolfcha_validated_zenmux_key";
 const VALIDATED_DASHSCOPE_KEY_STORAGE = "wolfcha_validated_dashscope_key";
 
@@ -210,6 +211,18 @@ export function getSummaryModel(): string {
 
 export function setSummaryModel(model: string) {
   writeStorage(SUMMARY_MODEL_STORAGE, model);
+}
+
+export function getReviewModel(): string {
+  if (!isCustomKeyEnabled()) {
+    return SUMMARY_MODEL;
+  }
+  const stored = readStorage(REVIEW_MODEL_STORAGE);
+  return resolveModelForCurrentKeyState(stored, SUMMARY_MODEL, REVIEW_MODEL_STORAGE);
+}
+
+export function setReviewModel(model: string) {
+  writeStorage(REVIEW_MODEL_STORAGE, model);
 }
 
 export function clearApiKeys() {

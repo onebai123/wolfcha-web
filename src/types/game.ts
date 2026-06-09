@@ -30,6 +30,7 @@ export interface StartGameOptions {
   isGenshinMode?: boolean;
   isSpectatorMode?: boolean;
   customCharacters?: CustomCharacterData[];
+  preferredRole?: Role;
 }
 
 export type Phase =
@@ -217,6 +218,7 @@ export interface GameState {
     idiotRevealed: boolean;      // 白痴是否已翻牌（翻牌后失去投票权但不死）
     whiteWolfKingBoomUsed: boolean; // 白狼王是否已自爆
   };
+  startTime?: number;
   winner: Alignment | null;
 }
 

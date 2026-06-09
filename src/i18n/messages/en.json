@@ -16,10 +16,12 @@
   "roles": {
     "villager": "Villager",
     "werewolf": "Werewolf",
+    "whiteWolfKing": "White Wolf King",
     "seer": "Seer",
     "witch": "Witch",
     "hunter": "Hunter",
-    "guard": "Guard"
+    "guard": "Guard",
+    "idiot": "Idiot"
   },
   "alignment": {
     "village": "Villagers",
@@ -842,6 +844,7 @@
     "badgeTransferStart": "Seat {seat} {name} is the sheriff. Transfer the badge or tear it up.",
     "badgeTransferred": "Badge transferred to Seat {toSeat} {toName}.",
     "badgeTorn": "Seat {seat} {name} tore up the badge.",
+    "badgeForceTorn": "Seat {seat} {name} has fallen. The badge is automatically torn.",
     "patterns": {
       "nightFall": "^Night\\s*\\d+\\.?\\s*Close your eyes\\.?$",
       "playerKilled": "^Seat\\s+\\d+\\s+.+\\s+was eliminated last night\\.?$",
@@ -1011,6 +1014,11 @@
       "lastWordsContext": "\n\n【Your Last Words】\n{lastWords}\n\n【Important】Please keep your shooting decision consistent with your last words. If you expressed intent to shoot in your last words, execute it now.",
       "lastWordsIntentHint": "You stated in your last words that you would shoot Seat {seat} ({name}). Please execute your decision.",
       "lastWordsPassHint": "You stated in your last words that you would not shoot. Please stay consistent."
+    },
+    "whiteWolfKingBoom": {
+      "base": "【Identity】\nYou are Seat {seat} \"{name}\"\nRole: {role}\n\n{winCondition}",
+      "task": "【White Wolf King Self-Destruct Ability】\nYou may choose to self-destruct during the day. When you self-destruct, you take one alive player with you (no last words for them). After self-destruct, the day ends and night begins immediately, skipping the vote.\n\n【Task】\nBased on the current situation, decide whether to self-destruct. If yes, choose only from alive players.\n\nAlive players: {options}\n\n【Format】\nReturn a strict JSON object only. No code blocks, no explanations, no extra text.\nBoom example: {jsonFormat}\nPass example: {passJsonFormat}",
+      "user": "{context}\n\nShould you self-destruct? Return a strict JSON object.\nBoom example: {jsonFormat}\nPass example: {passJsonFormat}"
     }
   },
   "badgePhase": {

@@ -184,6 +184,7 @@ function buildPerspectiveHint(state: GameState, player: Player): string {
  */
 export const buildSituationalStrategy = (state: GameState, player: Player): string => {
   const lines: string[] = [];
+  const isBadgeSpeech = state.phase === "DAY_BADGE_SPEECH";
   
   if (player.role === "Seer") {
     const checks = state.nightActions.seerHistory || [];
@@ -197,7 +198,22 @@ export const buildSituationalStrategy = (state: GameState, player: Player): stri
     const latestTarget = state.players.find(p => p.seat === latestCheck.targetSeat);
     
     lines.push("<situational_tips>");
-    if (hasWolfCheck && state.day === 1) {
+    if (isBadgeSpeech) {
+      // 警长竞选时，预言家必须跳身份发风向
+      if (hasWolfCheck) {
+        lines.push("【竞选策略 - 强制执行】你是真预言家，竞选时必须跳身份！");
+        lines.push("- 直接声明\"我是预言家\"");
+        lines.push(`- 报出查验结果：你查了${latestCheck.targetSeat + 1}号${latestTarget?.displayName || ""}，是狼人`);
+        lines.push(`- 明确要求今天归票${latestCheck.targetSeat + 1}号`);
+        lines.push("- 这是你竞选的最强理由，必须说出来！");
+      } else if (hasGoodCheck) {
+        lines.push("【竞选策略 - 强制执行】你是真预言家，竞选时应跳身份！");
+        lines.push("- 声明\"我是预言家\"");
+        lines.push(`- 报出金水：${latestCheck.targetSeat + 1}号${latestTarget?.displayName || ""}是好人`);
+        lines.push("- 基于已知信息分析谁可疑，点名一个重点关注对象");
+        lines.push("- 用预言家身份争取话语权");
+      }
+    } else if (hasWolfCheck && state.day === 1) {
       lines.push("【当前情境】你首验查杀！这是强信息。");
       lines.push("【可选策略】");
       lines.push("- 跳身份带节奏，报出查杀的座位号");
@@ -223,7 +239,21 @@ export const buildSituationalStrategy = (state: GameState, player: Player): stri
     const isLastWolf = aliveWolves.length === 1;
     
     lines.push("<situational_tips>");
-    if (isLastWolf) {
+    if (isBadgeSpeech) {
+      // 警长竞选时，狼人要主动发假风向
+      lines.push("【竞选策略 - 狼人悍跳/做风向】");
+      lines.push("- 你必须像真正的好人一样给出明确方向");
+      lines.push("- 可选策略1（悍跳预言家）：声称自己是预言家，编造一个假查验结果，点名一个好人说\"查杀\"");
+      lines.push("- 可选策略2（稳健风向）：不跳身份，但要点名一个好人说他可疑，给出看似合理的理由");
+      lines.push("- 无论哪种，必须点名一个具体座位号并给出分析");
+      lines.push("- 目标：把水搅浑，引导好人互相怀疑");
+      // 提示不要指向狼队友
+      if (aliveWolves.length > 1) {
+        const teammates = aliveWolves.filter(p => p.playerId !== player.playerId);
+        const tmSeats = teammates.map(p => p.seat + 1).join("、");
+        lines.push(`- 注意：${tmSeats}号是你的狼队友，不要把风向指向他们`);
+      }
+    } else if (isLastWolf) {
       lines.push("【当前情境】你是最后一只狼！");
       lines.push("【可选策略】");
       lines.push("- 低调发言，避免被集火");
@@ -243,20 +273,65 @@ export const buildSituationalStrategy = (state: GameState, player: Player): stri
     const hasHeal = !state.roleAbilities.witchHealUsed;
     const hasPoison = !state.roleAbilities.witchPoisonUsed;
     
-    if (!hasHeal && !hasPoison) {
+    if (!hasHeal && !hasPoison && !isBadgeSpeech) {
       return "";
     }
     
     lines.push("<situational_tips>");
-    lines.push("【当前情境】你是女巫。");
-    if (hasHeal && hasPoison) {
-      lines.push("- 解药和毒药都还在，谨慎使用");
-    } else if (hasHeal) {
-      lines.push("- 解药还在，留给关键好人");
-    } else if (hasPoison) {
-      lines.push("- 毒药还在，留给确认的狼人");
+    if (isBadgeSpeech) {
+      lines.push("【竞选策略 - 女巫发风向】");
+      lines.push("- 你知道昨晚谁被刀了，这是独有信息");
+      lines.push("- 可以选择报出刀口位置（\"昨晚X号被刀\"），也可以先保留");
+      lines.push("- 必须给出一个可疑目标或关注方向，点名具体座位号");
+      lines.push("- 可以从\"刀口选择\"角度分析：为什么狼人要刀那个位置？");
+    } else {
+      lines.push("【当前情境】你是女巫。");
+      if (hasHeal && hasPoison) {
+        lines.push("- 解药和毒药都还在，谨慎使用");
+      } else if (hasHeal) {
+        lines.push("- 解药还在，留给关键好人");
+      } else if (hasPoison) {
+        lines.push("- 毒药还在，留给确认的狼人");
+      }
+      lines.push("- 你知道谁被刀了，这是重要信息");
     }
-    lines.push("- 你知道谁被刀了，这是重要信息");
+    lines.push("</situational_tips>");
+  }
+
+  if (player.role === "Guard" && isBadgeSpeech) {
+    lines.push("<situational_tips>");
+    lines.push("【竞选策略 - 守卫发风向】");
+    lines.push("- 你知道自己昨晚守了谁，可以从守护角度分析局势");
+    lines.push("- 必须给出一个可疑方向：谁的发言有问题？谁可能是狼？");
+    lines.push("- 可以从座位分布、发言顺序等角度给一个初步判断");
+    lines.push("</situational_tips>");
+  }
+
+  if (player.role === "Hunter" && isBadgeSpeech) {
+    lines.push("<situational_tips>");
+    lines.push("【竞选策略 - 猎人发风向】");
+    lines.push("- 你有开枪权，这是上警的理由之一（死后可以带走一个狼）");
+    lines.push("- 必须给出一个可疑方向，点名具体座位号");
+    lines.push("- 可以暗示\"如果确认某人是狼，我有手段处理\"");
+    lines.push("</situational_tips>");
+  }
+
+  if (player.role === "Villager" && isBadgeSpeech) {
+    lines.push("<situational_tips>");
+    lines.push("【竞选策略 - 平民发风向】");
+    lines.push("- 作为平民上警，要靠逻辑分析赢得信任");
+    lines.push("- 必须给出一个明确的可疑方向，说出你怀疑谁、为什么");
+    lines.push("- 可以从其他候选人的发言中找破绽");
+    lines.push("- 展示你的分析能力，证明你适合带队");
+    lines.push("</situational_tips>");
+  }
+
+  if (player.role === "Idiot" && isBadgeSpeech) {
+    lines.push("<situational_tips>");
+    lines.push("【竞选策略 - 白痴发风向】");
+    lines.push("- 你可以大胆发言，因为即使被投出也不会真正出局");
+    lines.push("- 必须给出明确方向，点名可疑玩家");
+    lines.push("- 可以积极站边或质疑其他候选人");
     lines.push("</situational_tips>");
   }
   

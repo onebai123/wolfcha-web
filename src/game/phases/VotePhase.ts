@@ -113,7 +113,9 @@ export class VotePhase extends GamePhase {
     }
     if (tokenInvalidated) return;
 
-    if (!humanPlayer?.alive || isRevealedIdiot) {
+    // 人类不需要投票时自动结算：死亡、白痴已翻牌、或是PK目标
+    const humanIsPkTarget = humanPlayer?.alive && pkTargets.includes(humanPlayer.seat);
+    if (!humanPlayer?.alive || isRevealedIdiot || humanIsPkTarget) {
       await this.resolveVotes(currentState, runtime);
     }
   }
@@ -140,6 +142,14 @@ export class VotePhase extends GamePhase {
     const roleKnowHow = getRoleKnowHow(player.role);
 
     const { t } = getI18n();
+
+    // Add vote-specific role hint
+    const voteRoleHintKey = player.role === "Werewolf" ? "prompts.vote.roleHint.werewolf"
+      : player.role === "Seer" ? "prompts.vote.roleHint.seer"
+      : "";
+    const voteRoleHint = voteRoleHintKey ? t(voteRoleHintKey) : "";
+    const combinedRoleHints = [roleKnowHow, voteRoleHint].filter(Boolean).join("\n\n");
+
     const cacheableContent = t("prompts.vote.base", {
       seat: player.seat + 1,
       name: player.displayName,
@@ -149,7 +159,7 @@ export class VotePhase extends GamePhase {
     });
     const dynamicContent = t("prompts.vote.task", {
       options: alivePlayers.map((p) => t("prompts.vote.option", { seat: p.seat + 1, name: p.displayName })).join(", "),
-      roleHints: roleKnowHow,
+      roleHints: combinedRoleHints,
     });
     const systemParts: SystemPromptPart[] = [
       { text: cacheableContent, cacheable: true, ttl: "1h" },

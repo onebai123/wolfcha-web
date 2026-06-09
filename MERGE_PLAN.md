@@ -139,18 +139,30 @@
 ## 执行顺序
 
 1. ✅ 创建分支 `20260604`
-2. ⬜ 任务 2: AI/LLM JSON 解析加固（基础工具，其他任务依赖）
-3. ⬜ 任务 3: AI Prompt 优化
-4. ⬜ 任务 1: 白狼王 & 白痴角色
-5. ⬜ 任务 7: 游戏逻辑 Bug 修复
-6. ⬜ 任务 5: 流式对话空格修复
-7. ⬜ 任务 4: TTS 修复
-8. ⬜ 任务 6: 退出游戏功能
-9. ⬜ 任务 8: 模型配置更新
-10. ⬜ 任务 9: 游戏分析/复盘系统（可选）
-11. ⬜ 任务 10: 其他 UI/DX 改进（可选）
-12. ⬜ 编译验证 & 启动测试
-13. ⬜ 功能测试（使用 v1api.cc）
+2. ✅ 任务 2: AI/LLM JSON 解析加固（llm-json.ts + parseLLMJson）
+3. ✅ 任务 3: AI Prompt 优化（perspectiveHint、wolfTargetHistory、deathCause）
+4. ✅ 任务 1: 白狼王 & 白痴角色（WhiteWolfKingBoomPhase + 自爆逻辑 + 白痴免死 + RoleRevealHistoryCard）
+5. ✅ 任务 7: 游戏逻辑 Bug 修复（preferredRole 已合并到 setupPlayers）
+6. ✅ 任务 5: 流式对话空格修复（文件已确认与 main 完全一致，无差异）
+7. ⚠️ 任务 4: TTS 修复（基础架构已有，缺去重 & 播放顺序修复增量 —— 用户明确排除）
+8. ✅ 任务 6: 退出游戏功能（localStorage 持久化 + 断点恢复）
+9. ✅ 任务 8: 模型配置更新（think strip + extractPromptCacheUsage + getReviewModel）
+10. ✅ 任务 9: 游戏分析/复盘系统（types + lib + hooks + 13个组件全部合并）
+11. ✅ 任务 10: 其他 UI/DX 改进（dropdown-menu 组件 + radix-ui 依赖）
+12. ✅ 编译验证（tsc --noEmit 零错误）
+13. ✅ 功能测试（完整一局游戏验证通过）
+
+---
+
+## 已知差异（后续 TODO）
+
+以下为 wolfcha-main 中有但 wolfcha-web 当前未合并的增量功能，不影响核心游戏流程：
+
+| 项目 | 所属任务 | 说明 |
+|------|----------|------|
+| TTS 请求去重 & 播放顺序修复 | 任务 4 | wolfcha-main 在 narrator-audio-player 中有队列去重（用户明确排除） |
+| tokendance provider | 任务 8 | LLM provider 扩展（wolfcha-web 用统一的 api-config 替代） |
+| WelcomeScreen 界面重构 | 任务 10 | 仅样式调整，非功能性差异 |
 
 ---
 

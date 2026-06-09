@@ -9,14 +9,382 @@ import { isWolfRole, type GameState, type Phase, type Player, type Role } from "
 import { createInitialGameState } from "@/lib/game-master";
 import { getI18n } from "@/i18n/translator";
 
+// ============ 游戏状态持久化配置 ============
+
+const GAME_STATE_STORAGE_KEY = "wolfcha.game_state";
+const GAME_STATE_VERSION = 1;
+const GAME_STATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+interface PersistedGameState {
+  version: number;
+  state: GameState;
+  savedAt: number;
+}
+
+const IN_PROGRESS_PHASES: Phase[] = [
+  "NIGHT_START",
+  "NIGHT_GUARD_ACTION",
+  "NIGHT_WOLF_ACTION",
+  "NIGHT_WITCH_ACTION",
+  "NIGHT_SEER_ACTION",
+  "NIGHT_RESOLVE",
+  "DAY_START",
+  "DAY_BADGE_SIGNUP",
+  "DAY_BADGE_SPEECH",
+  "DAY_BADGE_ELECTION",
+  "DAY_PK_SPEECH",
+  "DAY_SPEECH",
+  "DAY_LAST_WORDS",
+  "DAY_VOTE",
+  "DAY_RESOLVE",
+  "BADGE_TRANSFER",
+  "HUNTER_SHOOT",
+  "WHITE_WOLF_KING_BOOM",
+];
+
+export function isGameInProgress(state: GameState | null | undefined): boolean {
+  if (!state) return false;
+  return IN_PROGRESS_PHASES.includes(state.phase);
+}
+
+function isPhaseActionCompleted(state: GameState): boolean {
+  switch (state.phase) {
+    case "NIGHT_START":
+    case "DAY_START":
+    case "DAY_BADGE_SIGNUP":
+      return true;
+
+    case "NIGHT_GUARD_ACTION": {
+      const guard = state.players.find((p: Player) => p.role === "Guard" && p.alive);
+      return !guard || state.nightActions.guardTarget !== undefined;
+    }
+
+    case "NIGHT_WOLF_ACTION": {
+      const aliveWolves = state.players.filter((p: Player) => isWolfRole(p.role) && p.alive);
+      if (aliveWolves.length === 0) return true;
+      return state.nightActions.wolfTarget !== undefined;
+    }
+
+    case "NIGHT_WITCH_ACTION": {
+      const witch = state.players.find((p: Player) => p.role === "Witch" && p.alive);
+      if (!witch) return true;
+      if (state.roleAbilities.witchHealUsed && state.roleAbilities.witchPoisonUsed) return true;
+      return (
+        state.nightActions.witchSave !== undefined ||
+        state.nightActions.witchPoison !== undefined
+      );
+    }
+
+    case "NIGHT_SEER_ACTION": {
+      const seer = state.players.find((p: Player) => p.role === "Seer" && p.alive);
+      return !seer || state.nightActions.seerTarget !== undefined;
+    }
+
+    case "DAY_BADGE_ELECTION": {
+      const candidates = Array.isArray(state.badge?.candidates) ? state.badge.candidates : [];
+      const voterIds = state.players
+        .filter((p: Player) => p.alive && !candidates.includes(p.seat))
+        .map((p: Player) => p.playerId);
+      if (voterIds.length === 0) return true;
+      return voterIds.every((id: string) => typeof state.badge?.votes?.[id] === "number");
+    }
+
+    case "DAY_VOTE": {
+      const pkTargets =
+        state.pkSource === "vote" && Array.isArray(state.pkTargets) ? state.pkTargets : [];
+      const revealedIdiotId = state.roleAbilities.idiotRevealed
+        ? state.players.find((p: Player) => p.role === "Idiot" && p.alive)?.playerId
+        : undefined;
+      const voterIds = state.players
+        .filter((p: Player) => p.alive && !pkTargets.includes(p.seat) && p.playerId !== revealedIdiotId)
+        .map((p: Player) => p.playerId);
+      if (voterIds.length === 0) return true;
+      return voterIds.every((id: string) => typeof state.votes[id] === "number");
+    }
+
+    case "DAY_BADGE_SPEECH":
+    case "DAY_PK_SPEECH":
+    case "DAY_SPEECH":
+    case "DAY_LAST_WORDS":
+      return true;
+
+    case "NIGHT_RESOLVE":
+    case "DAY_RESOLVE":
+    case "BADGE_TRANSFER":
+    case "HUNTER_SHOOT":
+      return false;
+
+    default:
+      return false;
+  }
+}
+
+export function getRestorePhase(state: GameState): Phase {
+  if (isPhaseActionCompleted(state)) {
+    return state.phase;
+  }
+
+  switch (state.phase) {
+    case "NIGHT_GUARD_ACTION":
+      return "NIGHT_START";
+    case "NIGHT_WOLF_ACTION": {
+      const guard = state.players.find((p: Player) => p.role === "Guard" && p.alive);
+      if (!guard || state.nightActions.guardTarget !== undefined) {
+        return "NIGHT_GUARD_ACTION";
+      }
+      return "NIGHT_START";
+    }
+    case "NIGHT_WITCH_ACTION":
+      if (state.nightActions.wolfTarget !== undefined) {
+        return "NIGHT_WOLF_ACTION";
+      }
+      return "NIGHT_START";
+    case "NIGHT_SEER_ACTION": {
+      const witch = state.players.find((p: Player) => p.role === "Witch" && p.alive);
+      const witchDone =
+        !witch ||
+        (state.roleAbilities.witchHealUsed && state.roleAbilities.witchPoisonUsed) ||
+        state.nightActions.witchSave !== undefined ||
+        state.nightActions.witchPoison !== undefined;
+      if (witchDone) {
+        return "NIGHT_WITCH_ACTION";
+      }
+      if (state.nightActions.wolfTarget !== undefined) {
+        return "NIGHT_WOLF_ACTION";
+      }
+      return "NIGHT_START";
+    }
+    case "NIGHT_RESOLVE":
+      return "NIGHT_SEER_ACTION";
+    case "DAY_SPEECH":
+    case "DAY_BADGE_SIGNUP":
+    case "DAY_BADGE_SPEECH":
+    case "DAY_BADGE_ELECTION":
+    case "DAY_PK_SPEECH":
+    case "DAY_VOTE":
+    case "DAY_LAST_WORDS":
+    case "DAY_RESOLVE":
+    case "BADGE_TRANSFER":
+    case "HUNTER_SHOOT":
+      return "DAY_START";
+    default:
+      return state.phase;
+  }
+}
+
+const VALID_PHASES: readonly string[] = [
+  "LOBBY", "SETUP",
+  "NIGHT_START", "NIGHT_GUARD_ACTION", "NIGHT_WOLF_ACTION",
+  "NIGHT_WITCH_ACTION", "NIGHT_SEER_ACTION", "NIGHT_RESOLVE",
+  "DAY_START", "DAY_BADGE_SIGNUP", "DAY_BADGE_SPEECH", "DAY_BADGE_ELECTION",
+  "DAY_PK_SPEECH", "DAY_SPEECH", "DAY_LAST_WORDS", "DAY_VOTE", "DAY_RESOLVE",
+  "BADGE_TRANSFER", "HUNTER_SHOOT", "WHITE_WOLF_KING_BOOM", "GAME_END",
+] as const;
+
+function isValidGameState(state: unknown): state is GameState {
+  if (!state || typeof state !== "object") return false;
+  const s = state as Record<string, unknown>;
+  if (typeof s.phase !== "string" || !VALID_PHASES.includes(s.phase)) return false;
+  if (!Array.isArray(s.players)) return false;
+  if (typeof s.day !== "number") return false;
+  return true;
+}
+
+function normalizeGameState(state: GameState): GameState {
+  const initial = createInitialGameState();
+  return {
+    ...initial,
+    ...state,
+    gameId: state.gameId || initial.gameId,
+    phase: state.phase || initial.phase,
+    day: typeof state.day === "number" && Number.isFinite(state.day) ? state.day : initial.day,
+    difficulty: state.difficulty || initial.difficulty,
+    players: Array.isArray(state.players) ? state.players : initial.players,
+    events: Array.isArray(state.events) ? state.events : initial.events,
+    messages: Array.isArray(state.messages) ? state.messages : initial.messages,
+    votes: state.votes && typeof state.votes === "object" ? state.votes : initial.votes,
+    voteHistory: state.voteHistory && typeof state.voteHistory === "object" ? state.voteHistory : initial.voteHistory,
+    dailySummaries: state.dailySummaries && typeof state.dailySummaries === "object" ? state.dailySummaries : initial.dailySummaries,
+    dailySummaryFacts: state.dailySummaryFacts && typeof state.dailySummaryFacts === "object" ? state.dailySummaryFacts : initial.dailySummaryFacts,
+    badge: state.badge && typeof state.badge === "object" ? {
+      ...initial.badge,
+      ...state.badge,
+    } : initial.badge,
+    nightActions: state.nightActions && typeof state.nightActions === "object" ? state.nightActions : initial.nightActions,
+    roleAbilities: state.roleAbilities && typeof state.roleAbilities === "object" ? {
+      ...initial.roleAbilities,
+      ...state.roleAbilities,
+    } : initial.roleAbilities,
+    winner: state.winner ?? null,
+  };
+}
+
+function loadPersistedGameState(): GameState {
+  const initial = createInitialGameState();
+  if (typeof window === "undefined") return initial;
+
+  try {
+    const raw = localStorage.getItem(GAME_STATE_STORAGE_KEY);
+    if (!raw) return initial;
+
+    const parsed: PersistedGameState = JSON.parse(raw);
+
+    if (!parsed || typeof parsed !== "object" || parsed.version !== GAME_STATE_VERSION) {
+      localStorage.removeItem(GAME_STATE_STORAGE_KEY);
+      return initial;
+    }
+
+    const age = Date.now() - parsed.savedAt;
+    if (age > GAME_STATE_MAX_AGE_MS) {
+      console.info("[wolfcha] Saved game state expired, starting fresh");
+      localStorage.removeItem(GAME_STATE_STORAGE_KEY);
+      return initial;
+    }
+
+    if (!isValidGameState(parsed.state)) {
+      console.warn("[wolfcha] Invalid saved game state structure");
+      localStorage.removeItem(GAME_STATE_STORAGE_KEY);
+      return initial;
+    }
+
+    if (!isGameInProgress(parsed.state)) {
+      localStorage.removeItem(GAME_STATE_STORAGE_KEY);
+      return initial;
+    }
+
+    if (parsed.state.players.length === 0) {
+      localStorage.removeItem(GAME_STATE_STORAGE_KEY);
+      return initial;
+    }
+
+    const savedState = normalizeGameState(parsed.state);
+    const restorePhase = getRestorePhase(savedState);
+
+    if (restorePhase !== savedState.phase) {
+      console.info(`[wolfcha] Phase ${savedState.phase} action incomplete, restoring to ${restorePhase}`);
+      const restoredState = { ...savedState, phase: restorePhase };
+      console.info(`[wolfcha] Restoring game at phase ${restorePhase} (rolled back from ${savedState.phase})`);
+      return restoredState;
+    }
+
+    console.info(`[wolfcha] Restoring game at phase ${parsed.state.phase}`);
+    return savedState;
+  } catch (error) {
+    console.error("[wolfcha] Failed to load saved game state:", error);
+    try {
+      localStorage.removeItem(GAME_STATE_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    return initial;
+  }
+}
+
+const SPEECH_SAVE_THROTTLE_MS = 3000;
+let lastSpeechSaveTimestamp = 0;
+let pendingSpeechSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+const THROTTLED_SAVE_PHASES: Phase[] = [
+  "DAY_BADGE_SPEECH",
+  "DAY_PK_SPEECH",
+  "DAY_SPEECH",
+  "DAY_LAST_WORDS",
+];
+
+function saveGameState(state: GameState): void {
+  if (typeof window === "undefined") return;
+
+  if (!isGameInProgress(state)) {
+    if (pendingSpeechSaveTimer !== null) {
+      clearTimeout(pendingSpeechSaveTimer);
+      pendingSpeechSaveTimer = null;
+    }
+    try {
+      localStorage.removeItem(GAME_STATE_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    return;
+  }
+
+  if (!isPhaseActionCompleted(state)) {
+    return;
+  }
+
+  if (THROTTLED_SAVE_PHASES.includes(state.phase) && state.phase !== "DAY_LAST_WORDS") {
+    const now = Date.now();
+    const elapsed = now - lastSpeechSaveTimestamp;
+
+    if (elapsed < SPEECH_SAVE_THROTTLE_MS) {
+      if (pendingSpeechSaveTimer !== null) {
+        clearTimeout(pendingSpeechSaveTimer);
+      }
+      pendingSpeechSaveTimer = setTimeout(() => {
+        pendingSpeechSaveTimer = null;
+        doSaveGameState(state);
+        lastSpeechSaveTimestamp = Date.now();
+      }, SPEECH_SAVE_THROTTLE_MS - elapsed);
+      return;
+    }
+
+    lastSpeechSaveTimestamp = now;
+  }
+
+  if (pendingSpeechSaveTimer !== null) {
+    clearTimeout(pendingSpeechSaveTimer);
+    pendingSpeechSaveTimer = null;
+  }
+
+  doSaveGameState(state);
+}
+
+function doSaveGameState(state: GameState): void {
+  if (!isGameInProgress(state)) return;
+
+  try {
+    const persisted: PersistedGameState = {
+      version: GAME_STATE_VERSION,
+      state,
+      savedAt: Date.now(),
+    };
+    localStorage.setItem(GAME_STATE_STORAGE_KEY, JSON.stringify(persisted));
+    console.debug(`[wolfcha] Saved checkpoint at ${state.phase}, day ${state.day}`);
+  } catch (error) {
+    console.error("[wolfcha] Failed to save game state:", error);
+  }
+}
+
+export function clearPersistedGameState(): void {
+  if (typeof window === "undefined") return;
+  if (pendingSpeechSaveTimer !== null) {
+    clearTimeout(pendingSpeechSaveTimer);
+    pendingSpeechSaveTimer = null;
+  }
+  try {
+    localStorage.removeItem(GAME_STATE_STORAGE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
 // ============ 基础状态 Atoms ============
 
 // 持久化存储
 export const humanNameAtom = atomWithStorage("wolfcha_human_name", "");
 export const apiKeyConfirmedAtom = atom(false);
 
-// 游戏核心状态
-export const gameStateAtom = atom<GameState>(createInitialGameState());
+// 游戏核心状态 - with localStorage persistence
+const rawGameStateAtom = atom<GameState>(loadPersistedGameState());
+
+export const gameStateAtom = atom(
+  (get) => get(rawGameStateAtom),
+  (get, set, update: GameState | ((prev: GameState) => GameState)) => {
+    const prev = get(rawGameStateAtom);
+    const next = typeof update === "function" ? update(prev) : update;
+    set(rawGameStateAtom, next);
+    saveGameState(next);
+  }
+);
 
 // UI 状态
 export const uiStateAtom = atom({
@@ -493,8 +861,8 @@ export const VALID_TRANSITIONS: Record<Phase, Phase[]> = {
   DAY_BADGE_SIGNUP: ["DAY_BADGE_SPEECH", "DAY_SPEECH"],
   DAY_BADGE_SPEECH: ["DAY_BADGE_ELECTION"],
   DAY_BADGE_ELECTION: ["DAY_PK_SPEECH", "DAY_SPEECH"],
-  DAY_PK_SPEECH: ["DAY_BADGE_ELECTION", "DAY_VOTE"],
-  DAY_SPEECH: ["DAY_VOTE"],
+  DAY_PK_SPEECH: ["DAY_BADGE_ELECTION", "DAY_VOTE", "WHITE_WOLF_KING_BOOM"],
+  DAY_SPEECH: ["DAY_VOTE", "WHITE_WOLF_KING_BOOM"],
   DAY_VOTE: ["DAY_RESOLVE"],
   DAY_RESOLVE: ["DAY_PK_SPEECH", "DAY_LAST_WORDS", "BADGE_TRANSFER", "NIGHT_START", "GAME_END"],
   DAY_LAST_WORDS: ["NIGHT_START", "HUNTER_SHOOT", "BADGE_TRANSFER", "GAME_END"],
@@ -619,3 +987,11 @@ export function getNextNightPhase(currentPhase: Phase, gameState: GameState): Ph
   
   return nextPhase;
 }
+
+// ============ 游戏分析 Atoms ============
+
+import type { GameAnalysisData } from "@/types/analysis";
+
+export const gameAnalysisAtom = atom<GameAnalysisData | null>(null);
+export const analysisLoadingAtom = atom<boolean>(false);
+export const analysisErrorAtom = atom<string | null>(null);

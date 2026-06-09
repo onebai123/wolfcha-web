@@ -285,13 +285,32 @@ export function setupPlayers(
   fixedRoles?: Role[],
   seedPlayerIds?: string[],
   modelRefs?: ModelRef[],
-  aiSeatOrder?: number[]
+  aiSeatOrder?: number[],
+  preferredRole?: Role
 ): Player[] {
   const { t } = getI18n();
   const totalPlayers = playerCount;
   const fallbackHumanName = t("common.you");
   const roles = getRoleConfiguration(totalPlayers);
   const assignedRoles = fixedRoles && fixedRoles.length === totalPlayers ? fixedRoles : shuffleArray(roles);
+
+  // If the user chose a preferred role (and no dev fixedRoles), swap to ensure the human gets it
+  if (
+    preferredRole &&
+    !(fixedRoles && fixedRoles.length === totalPlayers) &&
+    humanSeat >= 0
+  ) {
+    const currentRoleAtHumanSeat = assignedRoles[humanSeat];
+    if (currentRoleAtHumanSeat !== preferredRole) {
+      const targetIndex = assignedRoles.findIndex(
+        (r, i) => r === preferredRole && i !== humanSeat
+      );
+      if (targetIndex !== -1) {
+        assignedRoles[targetIndex] = currentRoleAtHumanSeat;
+        assignedRoles[humanSeat] = preferredRole;
+      }
+    }
+  }
 
   const players: Player[] = [];
 
@@ -1943,4 +1962,131 @@ export async function generateHunterShoot(
   });
 
   return parsedTarget;
+}
+
+function parseDisplaySeatValue(value: unknown, validSeats: number[]): number | null {
+  const displaySeat =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^-?\d+$/.test(value.trim())
+        ? Number.parseInt(value.trim(), 10)
+        : NaN;
+
+  if (!Number.isFinite(displaySeat)) return null;
+  const seat = displaySeat - 1;
+  return validSeats.includes(seat) ? seat : null;
+}
+
+function parseLLMDisplaySeat(raw: string, validSeats: number[], keys: string[] = ["seat", "targetSeat", "target", "vote"]): number | null {
+  if (validSeats.length === 0) return null;
+
+  const cleaned = stripMarkdownCodeFences(raw).trim();
+  const parsed = parseLLMJson<unknown>(cleaned);
+
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const record = parsed as Record<string, unknown>;
+    for (const key of keys) {
+      const seat = parseDisplaySeatValue(record[key], validSeats);
+      if (seat !== null) return seat;
+    }
+  }
+
+  return null;
+}
+
+function firstSeat(validSeats: number[]): number | undefined {
+  return [...validSeats].sort((a, b) => a - b)[0];
+}
+
+/**
+ * AI 白狼王自爆决策：返回目标座位号（自爆）或 null（不自爆）
+ */
+export async function generateWhiteWolfKingBoomDecision(
+  state: GameState,
+  player: Player
+): Promise<number | null> {
+  const prompt = resolvePhasePrompt("WHITE_WOLF_KING_BOOM", state, player);
+  const alivePlayers = state.players.filter(
+    (p) => p.alive && p.playerId !== player.playerId
+  );
+  const startTime = Date.now();
+  const { messages } = buildMessagesForPrompt(prompt);
+  const validSeats = alivePlayers.map((p) => p.seat);
+
+  if (validSeats.length === 0) return null;
+
+  try {
+    const completion = await generateCompletionWithParseRetry<number | null>(
+      mergeOptionsFromModelRef(player.agentProfile!.modelRef, {
+        model: player.agentProfile!.modelRef.model,
+        messages,
+        temperature: GAME_TEMPERATURE.ACTION,
+        response_format: { type: "json_object" },
+      }),
+      (cleaned) => {
+        const parsed = parseLLMJson<unknown>(cleaned);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return parseFail();
+
+        const record = parsed as Record<string, unknown>;
+        const action = String(record.action ?? record.type ?? "").trim().toLowerCase();
+        const seatValue = record.seat ?? record.targetSeat ?? record.target ?? record.boom;
+        const wantsPass =
+          action.includes("pass") ||
+          action.includes("skip") ||
+          action.includes("none") ||
+          seatValue === null ||
+          seatValue === 0 ||
+          seatValue === "0";
+
+        if (wantsPass) return parseOk(null);
+        const wantsBoom =
+          action === "" ||
+          action.includes("boom") ||
+          action.includes("explode") ||
+          action.includes("self");
+        if (!wantsBoom) return parseFail();
+
+        const target = parseLLMDisplaySeat(cleaned, validSeats, ["seat", "targetSeat", "target", "boom"]);
+        return target === null ? parseFail() : parseOk(target);
+      },
+      jsonRetryInstruction(`${JSON.stringify({ action: "boom", seat: (firstSeat(validSeats) ?? 0) + 1 })} 或 / or ${JSON.stringify({ action: "pass" })}`)
+    );
+    const parsedTarget = completion.parsed;
+
+    await aiLogger.log({
+      type: "wwk_boom_decision",
+      request: {
+        model: player.agentProfile!.modelRef.model,
+        messages,
+        player: { playerId: player.playerId, displayName: player.displayName, seat: player.seat, role: player.role },
+      },
+      response: {
+        content: completion.cleaned,
+        raw: completion.result.content,
+        rawResponse: JSON.stringify(completion.result.raw, null, 2),
+        finishReason: completion.result.raw.choices?.[0]?.finish_reason,
+        parsed: { targetSeat: parsedTarget, attempts: completion.attempts },
+        duration: Date.now() - startTime,
+      },
+    });
+
+    return parsedTarget;
+  } catch (error) {
+    console.warn("[wolfcha] generateWhiteWolfKingBoomDecision failed, passing self-destruct:", error);
+    await aiLogger.log({
+      type: "wwk_boom_decision",
+      request: {
+        model: player.agentProfile!.modelRef.model,
+        messages,
+        player: { playerId: player.playerId, displayName: player.displayName, seat: player.seat, role: player.role },
+      },
+      response: {
+        content: "",
+        parsed: { targetSeat: null },
+        duration: Date.now() - startTime,
+      },
+      error: String(error),
+    });
+    return null;
+  }
 }

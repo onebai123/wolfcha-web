@@ -18,9 +18,11 @@ export function VotingProgress({ gameState, humanPlayer }: VotingProgressProps) 
   
   // 警长投票阶段，候选人不参与投票
   const candidates = gameState.badge.candidates || [];
+  // PK投票阶段，参与PK的人不能投票
+  const pkTargets = gameState.pkSource === "vote" && Array.isArray(gameState.pkTargets) ? gameState.pkTargets : [];
   const eligibleVoters = isBadgeElection 
     ? alivePlayers.filter(p => !candidates.includes(p.seat))
-    : alivePlayers;
+    : alivePlayers.filter(p => !pkTargets.includes(p.seat));
   const totalVoters = eligibleVoters.length;
   const votedCount = eligibleVoters.reduce((count, voter) => {
     return votes[voter.playerId] !== undefined ? count + 1 : count;

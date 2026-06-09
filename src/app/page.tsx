@@ -50,6 +50,8 @@ import { audioManager, makeAudioTaskId } from "@/lib/audio-manager";
 import { resolveVoiceId } from "@/lib/voice-constants";
 import { useSettings } from "@/hooks/useSettings";
 import { useTutorial } from "@/hooks/useTutorial";
+import { useGameAnalysis } from "@/hooks/useGameAnalysis";
+import { PostGameAnalysisPage } from "@/components/analysis/PostGameAnalysisPage";
 import { getI18n } from "@/i18n/translator";
 
 const RITUAL_CUE_DURATION_SECONDS = 2.2;
@@ -145,6 +147,9 @@ export default function Home() {
     markSeenDayIntro,
     markSeenRole,
   } = useTutorial();
+
+  const { analysisData, isLoading: isAnalysisLoading, clearAnalysis } = useGameAnalysis();
+  const [showAnalysis, setShowAnalysis] = useState(false);
 
   const [visualIsNight, setVisualIsNight] = useState(isNight);
   const visualIsNightRef = useRef(isNight);
@@ -1364,7 +1369,9 @@ export default function Home() {
                       onCancelSelection={() => setSelectedSeat(null)}
                       onNightAction={handleNightActionConfirm}
                       onBadgeSignup={handleBadgeSignup}
-                      onRestart={restartGame}
+                      onRestart={() => { setShowAnalysis(false); clearAnalysis(); restartGame(); }}
+                      onShowAnalysis={gameState.phase === "GAME_END" ? () => setShowAnalysis(true) : undefined}
+                      isAnalysisLoading={isAnalysisLoading}
                     />
 
                     {/* 移动端玩家条 */}
@@ -1505,6 +1512,16 @@ export default function Home() {
           <DevModeButton onClick={() => setIsDevConsoleOpen(true)} />
           <DevConsole isOpen={isDevConsoleOpen} onClose={() => setIsDevConsoleOpen(false)} />
         </>
+      )}
+
+      {/* 游戏复盘分析页面 */}
+      {showAnalysis && analysisData && (
+        <div className="fixed inset-0 z-[100] overflow-y-auto bg-[#0a0a0f]">
+          <PostGameAnalysisPage
+            data={analysisData}
+            onReturn={() => setShowAnalysis(false)}
+          />
+        </div>
       )}
     </div>
   );

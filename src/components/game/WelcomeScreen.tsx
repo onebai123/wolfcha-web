@@ -204,13 +204,15 @@ export function WelcomeScreen({
     }
 
     const expected = getRoleCountConfig(playerCount);
+    const totalWolves = counts.Werewolf + counts.WhiteWolfKing;
+    const totalVillagers = counts.Villager + counts.Idiot;
     return (
-      counts.Werewolf === expected.wolfCount &&
+      totalWolves === expected.wolfCount &&
       counts.Seer === expected.seerCount &&
       counts.Witch === expected.witchCount &&
       counts.Hunter === expected.hunterCount &&
       counts.Guard === expected.guardCount &&
-      counts.Villager === expected.villagerCount
+      totalVillagers === expected.villagerCount
     );
   }, [fixedRoles, playerCount]);
 

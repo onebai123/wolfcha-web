@@ -170,6 +170,8 @@ interface DialogAreaProps {
   onNightAction?: (seat: number, actionType?: WitchActionType) => void;
   onBadgeSignup?: (wants: boolean) => void;
   onRestart?: () => void;
+  onShowAnalysis?: () => void;
+  isAnalysisLoading?: boolean;
 }
 
 // 等待状态动画组件已移除，与当前简洁风格不符
@@ -277,6 +279,8 @@ export function DialogArea({
   onNightAction,
   onBadgeSignup,
   onRestart,
+  onShowAnalysis,
+  isAnalysisLoading,
 }: DialogAreaProps) {
   const isGenshinMode = !!gameState.isGenshinMode;
   const phase = gameState.phase;
@@ -370,7 +374,12 @@ export function DialogArea({
 
   const visibleMessages = useMemo(() => {
     return gameState.messages.filter(
-      (m) => !(m.isSystem && isTurnPromptSystemMessage(m.content))
+      (m) => {
+        if (!m.isSystem) return true;
+        if (isTurnPromptSystemMessage(m.content)) return false;
+        if (typeof m.content === "string" && (m.content.startsWith("[ROLE_REVEAL]") || m.content.startsWith("[VOTE_RESULT]"))) return false;
+        return true;
+      }
     );
   }, [gameState.messages]);
 
@@ -896,16 +905,28 @@ export function DialogArea({
                       <>GG！<span className="text-[var(--color-wolf)] font-semibold">狼人阵营</span>胜利！</>
                     )}
                   </div>
-                  <div className={`flex items-center justify-between mt-4 pt-3 border-t ${isNight ? "border-white/10" : "border-black/5"}`}>
-                    <span className="text-xs text-[var(--text-muted)]">下次还来玩啊</span>
-                    <button
-                      onClick={onRestart}
-                      className="wc-action-btn wc-action-btn--primary text-sm h-9 px-4"
-                      type="button"
-                    >
-                      <ArrowClockwise size={14} weight="bold" />
-                      再来一局
-                    </button>
+                  <div className={`flex flex-col gap-3 mt-4 pt-3 border-t ${isNight ? "border-white/10" : "border-black/5"}`}>
+                    {onShowAnalysis && (
+                      <button
+                        onClick={onShowAnalysis}
+                        className="wc-action-btn wc-action-btn--primary text-sm h-9 w-full"
+                        type="button"
+                        disabled={isAnalysisLoading}
+                      >
+                        {isAnalysisLoading ? "正在生成复盘..." : "查看复盘"}
+                      </button>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs text-[var(--text-muted)]">下次还来玩啊</span>
+                      <button
+                        onClick={onRestart}
+                        className="wc-action-btn wc-action-btn--secondary text-sm h-9 px-4"
+                        type="button"
+                      >
+                        <ArrowClockwise size={14} weight="bold" />
+                        再来一局
+                      </button>
+                    </div>
                   </div>
                 </motion.div>
               )}
